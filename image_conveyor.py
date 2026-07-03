@@ -1,6 +1,7 @@
 import hashlib
 import json
 from typing import Any, Dict, List, Optional, Tuple
+from PIL import Image
 
 import folder_paths
 import nodes
@@ -224,7 +225,7 @@ class ImageConveyor:
     CATEGORY = "image"
     FUNCTION = "load_next"
     HAS_INTERMEDIATE_OUTPUT = True
-    RETURN_TYPES = ("IMAGE", "MASK", "STRING", "INT", "INT", "STRING")
+    RETURN_TYPES = ("IMAGE", "MASK", "STRING", "INT", "INT", "STRING", "STRING")
     RETURN_NAMES = (
         "image",
         "mask",
@@ -232,6 +233,7 @@ class ImageConveyor:
         "index",
         "remaining_pending",
         "source_path",
+        "prompt",
     )
     SEARCH_ALIASES = [
         "image conveyor",
@@ -344,6 +346,7 @@ class ImageConveyor:
                     - index (int): 1-based index of the selected item within the state list.
                     - remaining_pending (int): Number of other items in the state whose status is "pending".
                     - source_path (str): The resolved runtime source path for the selected item (prefers UI override).
+                    - prompt (str): The extracted prompt metadata (or an empty string).
                 - "ui": A dict with key "batch_image_loader_delta" whose value is a single-item list containing a JSON string of the delta object with fields:
                     - version: State schema version.
                     - processed_item_id: ID of the processed item.
@@ -360,6 +363,20 @@ class ImageConveyor:
         annotated = item["annotated"]
         source_path = _get_runtime_source_path(ui_state, item)
         image, mask = nodes.LoadImage().load_image(annotated)
+
+        # --- METADATA EXTRACTION LOGIC ---
+        prompt_text = ""
+        try:
+            full_path = folder_paths.get_annotated_filepath(annotated)
+            with Image.open(full_path) as img:
+                if "prompt" in img.info:
+                    prompt_data = json.loads(img.info["prompt"])
+                    prompt_text = json.dumps(prompt_data, indent=2)
+                elif "parameters" in img.info:
+                    prompt_text = img.info["parameters"]
+        except Exception as e:
+            print(f"Image Conveyor: Could not read metadata - {e}")
+        # ---------------------------------
 
         remaining_pending = 0
         for idx, candidate in enumerate(state["items"]):
@@ -384,6 +401,7 @@ class ImageConveyor:
                 index + 1,
                 remaining_pending,
                 source_path,
+                prompt_text,
             ),
             "ui": {
                 "batch_image_loader_delta": [json.dumps(delta, separators=(",", ":"))],
